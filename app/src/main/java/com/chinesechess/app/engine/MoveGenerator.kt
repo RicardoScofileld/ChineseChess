@@ -281,9 +281,147 @@ object MoveGenerator {
         return true
     }
 
+    fun isSquareAttackedBy(board: BoardState, target: Pos, attackerSide: Side): Boolean {
+        val cells = board.cells
+        val tr = target.row
+        val tc = target.col
+
+        // Orthogonal rays: chariot (0 blockers) or cannon (1 blocker)
+        for (d in ORTHO_DIRS) {
+            val dr = d[0]
+            val dc = d[1]
+            var r = tr + dr
+            var c = tc + dc
+            var blockers = 0
+            while (r in 0..9 && c in 0..8) {
+                val p = cells[r * 9 + c]
+                if (p != null) {
+                    if (blockers == 0) {
+                        if (p.side == attackerSide && p.type == PieceType.CHARIOT) return true
+                        blockers = 1
+                    } else {
+                        if (p.side == attackerSide && p.type == PieceType.CANNON) return true
+                        break
+                    }
+                }
+                r += dr
+                c += dc
+            }
+        }
+
+        // Horses
+        for (hm in HORSE_MOVES) {
+            val hr = tr + hm[2]
+            val hc = tc + hm[3]
+            if (hr !in 0..9 || hc !in 0..8) continue
+            val p = cells[hr * 9 + hc] ?: continue
+            if (p.side == attackerSide && p.type == PieceType.HORSE) {
+                val dRow = tr - hr
+                val dCol = tc - hc
+                val legR = if (kotlin.math.abs(dRow) == 2) hr + dRow / 2 else hr
+                val legC = if (kotlin.math.abs(dCol) == 2) hc + dCol / 2 else hc
+                if (cells[legR * 9 + legC] == null) return true
+            }
+        }
+
+        // Soldiers (red moves toward row 0, black toward row 9)
+        val fromRow = if (attackerSide == Side.RED) tr + 1 else tr - 1
+        if (fromRow in 0..9) {
+            val p = cells[fromRow * 9 + tc]
+            if (p != null && p.side == attackerSide && p.type == PieceType.SOLDIER) return true
+        }
+        val crossedForAttacker = if (attackerSide == Side.RED) tr <= 4 else tr >= 5
+        if (crossedForAttacker) {
+            if (tc - 1 >= 0) {
+                val p = cells[tr * 9 + tc - 1]
+                if (p != null && p.side == attackerSide && p.type == PieceType.SOLDIER) return true
+            }
+            if (tc + 1 <= 8) {
+                val p = cells[tr * 9 + tc + 1]
+                if (p != null && p.side == attackerSide && p.type == PieceType.SOLDIER) return true
+            }
+        }
+
+        // General / Advisor / Elephant defense or attack (for protection checks)
+        for (d in ORTHO_DIRS) {
+            val r = tr + d[0]
+            val c = tc + d[1]
+            if (BoardState.isInPalace(Pos(r, c), attackerSide)) {
+                val p = cells[r * 9 + c]
+                if (p != null && p.side == attackerSide && p.type == PieceType.GENERAL) return true
+            }
+        }
+        for (d in DIAG_DIRS) {
+            val r = tr + d[0]
+            val c = tc + d[1]
+            if (BoardState.isInPalace(Pos(r, c), attackerSide)) {
+                val p = cells[r * 9 + c]
+                if (p != null && p.side == attackerSide && p.type == PieceType.ADVISOR) return true
+            }
+            val eyeR = tr + d[0]
+            val eyeC = tc + d[1]
+            val er = tr + d[0] * 2
+            val ec = tc + d[1] * 2
+            if (er in 0..9 && ec in 0..8) {
+                val validHalf = if (attackerSide == Side.RED) er >= 5 else er <= 4
+                if (validHalf && cells[eyeR * 9 + eyeC] == null) {
+                    val p = cells[er * 9 + ec]
+                    if (p != null && p.side == attackerSide && p.type == PieceType.ELEPHANT) return true
+                }
+            }
+        }
+
+        return false
+    }
+
+    /**
+     * Returns opponent pieces that are currently "chased" (unprotected or attacked by a strictly weaker piece).
+     */
+    fun findVulnerableChasedTargets(board: BoardState, mover: Side): Set<Pos> {
+        val enemy = mover.opposite()
+        val result = mutableSetOf<Pos>()
+        val moverMoves = generatePseudoLegalMoves(board, mover)
+        for (m in moverMoves) {
+            val target = m.captured ?: continue
+            if (target.side != enemy || target.type == PieceType.GENERAL) continue
+            val isValuable = target.type == PieceType.CHARIOT ||
+                target.type == PieceType.HORSE ||
+                target.type == PieceType.CANNON ||
+                (target.type == PieceType.SOLDIER && if (enemy == Side.RED) m.to.row <= 4 else m.to.row >= 5)
+            if (!isValuable) continue
+
+            val attacker = board.pieceAt(m.from) ?: continue
+            val lowerValueAttacker = attacker.type.materialValue < target.type.materialValue
+            val unprotected = !isSquareAttackedBy(board, m.to, enemy)
+            if (unprotected || lowerValueAttacker) {
+                result.add(m.to)
+            }
+        }
+        return result
+    }
+
+    fun didMoveChase(boardBefore: BoardState, move: Move, boardAfter: BoardState): Boolean {
+        if (move.captured != null) return false
+        val mover = boardBefore.sideToMove
+        val enemy = mover.opposite()
+        if (isInCheck(boardAfter, enemy)) return false
+
+        val afterTargets = findVulnerableChasedTargets(boardAfter, mover)
+        if (afterTargets.isEmpty()) return false
+        val beforeTargets = findVulnerableChasedTargets(boardBefore, mover)
+        if (afterTargets.any { it !in beforeTargets }) return true
+
+        // Check if the moved piece itself is directly threatening a vulnerable enemy target
+        val movedPiece = boardAfter.pieceAt(move.to) ?: return false
+        val fromMoves = ArrayList<Move>(16)
+        addPseudoLegalMovesFrom(boardAfter, move.to, movedPiece, fromMoves)
+        return fromMoves.any { it.to in afterTargets }
+    }
+
     /**
      * Evaluates whether the current position is terminal.
      * Note: In Xiangqi, stalemate (困毙) is a LOSS for the stalemated side!
+     * On 3-fold repetition, checks perpetual check (长将) and perpetual chase / one-check-one-chase (长捉 / 一将一捉).
      */
     fun evaluateGameEnd(
         board: BoardState,
@@ -302,41 +440,51 @@ object MoveGenerator {
             }
         }
 
-        // 3-fold repetition & perpetual check check
+        // 3-fold repetition, perpetual check & perpetual chase check
         if (historyHashes.isNotEmpty()) {
             val currentHash = historyHashes.last()
             val occurrences = historyHashes.count { it == currentHash }
             if (occurrences >= 3) {
-                // Find the previous occurrence index to inspect the cycle
                 val prevIdx = historyHashes.dropLast(1).indexOfLast { it == currentHash }
                 if (prevIdx >= 0 && moveRecords.isNotEmpty()) {
-                    // moveRecords[i] produced historyHashes[i + 1]
                     val startRec = prevIdx.coerceAtLeast(0)
                     val endRec = (historyHashes.size - 2).coerceAtMost(moveRecords.lastIndex)
                     var redMoves = 0
                     var redChecks = 0
+                    var redCheckOrChase = 0
                     var blackMoves = 0
                     var blackChecks = 0
+                    var blackCheckOrChase = 0
                     for (i in startRec..endRec) {
                         val rec = moveRecords[i]
-                        // Determine who moved by parity relative to end (last mover is board.sideToMove.opposite())
                         val pliesFromEnd = endRec - i
                         val mover = if (pliesFromEnd % 2 == 0) board.sideToMove.opposite() else board.sideToMove
                         if (mover == Side.RED) {
                             redMoves++
                             if (rec.gaveCheck) redChecks++
+                            if (rec.gaveCheck || rec.chasedEnemy) redCheckOrChase++
                         } else {
                             blackMoves++
                             if (rec.gaveCheck) blackChecks++
+                            if (rec.gaveCheck || rec.chasedEnemy) blackCheckOrChase++
                         }
                     }
-                    val redPerpetual = redMoves > 0 && redChecks == redMoves
-                    val blackPerpetual = blackMoves > 0 && blackChecks == blackMoves
-                    if (redPerpetual && !blackPerpetual) {
+                    val redPerpetualCheck = redMoves > 0 && redChecks == redMoves
+                    val blackPerpetualCheck = blackMoves > 0 && blackChecks == blackMoves
+                    if (redPerpetualCheck && !blackPerpetualCheck) {
                         return GameStatus.BLACK_WIN_PERPETUAL_CHECK
                     }
-                    if (blackPerpetual && !redPerpetual) {
+                    if (blackPerpetualCheck && !redPerpetualCheck) {
                         return GameStatus.RED_WIN_PERPETUAL_CHECK
+                    }
+
+                    val redPerpetualChase = redMoves > 0 && redCheckOrChase == redMoves
+                    val blackPerpetualChase = blackMoves > 0 && blackCheckOrChase == blackMoves
+                    if (redPerpetualChase && !blackPerpetualChase) {
+                        return GameStatus.BLACK_WIN_PERPETUAL_CHASE
+                    }
+                    if (blackPerpetualChase && !redPerpetualChase) {
+                        return GameStatus.RED_WIN_PERPETUAL_CHASE
                     }
                 }
                 return GameStatus.DRAW_REPETITION

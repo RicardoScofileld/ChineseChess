@@ -101,7 +101,8 @@ data class MoveRecord(
     val notation: String,
     val fenAfter: String,
     val zobristHash: Long,
-    val gaveCheck: Boolean
+    val gaveCheck: Boolean,
+    val chasedEnemy: Boolean = false
 )
 
 enum class GameStatus(
@@ -121,6 +122,8 @@ enum class GameStatus(
     BLACK_WIN_TIMEOUT(true, Side.BLACK, "黑方胜", "红方超时"),
     RED_WIN_PERPETUAL_CHECK(true, Side.RED, "红方胜", "黑方长将判负"),
     BLACK_WIN_PERPETUAL_CHECK(true, Side.BLACK, "黑方胜", "红方长将判负"),
+    RED_WIN_PERPETUAL_CHASE(true, Side.RED, "红方胜", "黑方长捉违规判负"),
+    BLACK_WIN_PERPETUAL_CHASE(true, Side.BLACK, "黑方胜", "红方长捉违规判负"),
     DRAW_AGREED(true, null, "和棋", "双方协议和棋"),
     DRAW_REPETITION(true, null, "和棋", "三次重复局面"),
     DRAW_SIXTY_MOVES(true, null, "和棋", "六十回合无吃子"),
@@ -130,11 +133,13 @@ enum class GameStatus(
 enum class GameMode(val label: String) {
     AI("人机对战"),
     LOCAL_2P("双人同屏"),
+    LAN("局域网联机"),
     ENDGAME("残局挑战"),
     CUSTOM_AI("自定义摆盘(人机)"),
     CUSTOM_2P("自定义摆盘(双人)");
 
     val isVsAi: Boolean get() = this == AI || this == ENDGAME || this == CUSTOM_AI
+    val isLan: Boolean get() = this == LAN
 }
 
 enum class Difficulty(val label: String, val desc: String) {
@@ -143,11 +148,23 @@ enum class Difficulty(val label: String, val desc: String) {
     HARD("挑战", "较强计算深度")
 }
 
+enum class AiLevel(val label: String, val desc: String) {
+    BEGINNER("新手", "适合入门练习"),
+    INTERMEDIATE("进阶", "含开局库，战术清晰"),
+    HARD("挑战", "开局库与深度剪枝"),
+    MASTER("大师", "开局库与超深搜索")
+}
+
 enum class TimerMode(val label: String, val totalMs: Long, val perMoveMs: Long) {
     NONE("不限时", 0L, 0L),
     TEN_MIN("局时 10 分钟", 10 * 60_000L, 0L),
     TWENTY_MIN("局时 20 分钟", 20 * 60_000L, 0L),
     PER_MOVE_60S("步时 60 秒", 0L, 60_000L)
+}
+
+enum class Local2PLayout(val label: String, val desc: String) {
+    SAME_DIRECTION("同向", "并排或传机对弈，双方棋子同一朝向"),
+    FACE_TO_FACE("对向", "面对面平放桌面，上方棋子与信息栏旋转180°")
 }
 
 data class SetupValidationResult(

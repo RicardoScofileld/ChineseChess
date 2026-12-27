@@ -29,6 +29,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.LastPage
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Analytics
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.FirstPage
@@ -63,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -70,13 +72,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chinesechess.app.data.EndgamePuzzles
 import com.chinesechess.app.engine.GameMode
+import com.chinesechess.app.engine.Local2PLayout
+import com.chinesechess.app.engine.MoveAnalysis
 import com.chinesechess.app.engine.Piece
 import com.chinesechess.app.engine.Side
 import com.chinesechess.app.engine.TimerMode
 import com.chinesechess.app.ui.components.GameOverDialog
 import com.chinesechess.app.ui.components.MoveHistorySheet
+import com.chinesechess.app.ui.components.ReviewAnalysisSheet
 import com.chinesechess.app.ui.components.SettingsDialog
 import com.chinesechess.app.ui.components.XiangqiBoard
+import com.chinesechess.app.ui.components.qualityColor
 import com.chinesechess.app.ui.theme.LocalBoardPalette
 import com.chinesechess.app.viewmodel.GameUiState
 import com.chinesechess.app.viewmodel.GameViewModel
@@ -95,6 +101,7 @@ fun GameScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var showHistory by remember { mutableStateOf(false) }
+    var showReviewSheet by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showResignConfirm by remember { mutableStateOf(false) }
     var showRestartConfirm by remember { mutableStateOf(false) }
@@ -120,6 +127,7 @@ fun GameScreen(
     val titleText = when (state.gameMode) {
         GameMode.AI -> "人机 · ${state.difficulty.label}"
         GameMode.LOCAL_2P -> "双人同屏"
+        GameMode.LAN -> "局域网 · vs ${state.lanPeerName ?: "对手"}"
         GameMode.ENDGAME -> state.activeEndgame?.let { "残局 ${it.index} · ${it.title}" } ?: "残局挑战"
         GameMode.CUSTOM_AI -> "摆盘 · 人机(${state.difficulty.label})"
         GameMode.CUSTOM_2P -> "摆盘 · 双人"
@@ -127,6 +135,8 @@ fun GameScreen(
 
     val topSide = if (state.isFlipped) Side.RED else Side.BLACK
     val bottomSide = topSide.opposite()
+    val isLocal2P = state.gameMode == GameMode.LOCAL_2P || state.gameMode == GameMode.CUSTOM_2P
+    val isFaceToFace = isLocal2P && state.local2PLayout == Local2PLayout.FACE_TO_FACE
     val capByRed = state.displayedCapturedByRed
     val capByBlack = state.displayedCapturedByBlack
     val redMatAdv = state.displayedBoard.materialBalance(Side.RED) / 100
@@ -152,6 +162,16 @@ fun GameScreen(
                     }
                 },
                 actions = {
+                    if (isLocal2P) {
+                        TextButton(onClick = { viewModel.toggleLocal2PLayout() }) {
+                            Text(
+                                text = state.local2PLayout.label,
+                                color = Color(0xFFFFE6A8),
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                     IconButton(onClick = { viewModel.toggleFlip() }) {
                         Icon(Icons.Default.SwapVert, contentDescription = "翻转棋盘")
                     }
@@ -172,20 +192,43 @@ fun GameScreen(
         ) {
             if (state.settings.showEvalBar) {
                 EvalBar(scoreForRed = state.displayedEvalScoreForRed)
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(3.dp))
             }
 
-            PlayerInfoStrip(
-                side = topSide,
-                label = sideLabel(topSide, state),
-                isActiveTurn = !state.status.isFinished && !state.isReplayMode && state.board.sideToMove == topSide,
-                isThinking = state.isAiThinking && state.board.sideToMove == topSide,
-                timerMs = if (topSide == Side.RED) state.redRemainingMs else state.blackRemainingMs,
-                showTimer = state.timerMode != TimerMode.NONE,
-                isInCheck = state.displayedInCheckSide == topSide,
-                capturedPieces = if (topSide == Side.RED) capByRed else capByBlack,
-                materialAdvantage = if (topSide == Side.RED) redMatAdv else -redMatAdv
-            )
+            if (!state.openingName.isNullOrBlank()) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(palette.goldAccent.copy(alpha = 0.16f))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "定式：${state.openingName}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = palette.textPrimary
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { rotationZ = if (isFaceToFace) 180f else 0f }
+            ) {
+                PlayerInfoStrip(
+                    side = topSide,
+                    label = sideLabel(topSide, state),
+                    isActiveTurn = !state.status.isFinished && !state.isReplayMode && state.board.sideToMove == topSide,
+                    isThinking = state.isAiThinking && state.board.sideToMove == topSide,
+                    timerMs = if (topSide == Side.RED) state.redRemainingMs else state.blackRemainingMs,
+                    showTimer = state.timerMode != TimerMode.NONE,
+                    isInCheck = state.displayedInCheckSide == topSide,
+                    capturedPieces = if (topSide == Side.RED) capByRed else capByBlack,
+                    materialAdvantage = if (topSide == Side.RED) redMatAdv else -redMatAdv
+                )
+            }
 
             // Center board area
             Box(
@@ -199,11 +242,12 @@ fun GameScreen(
                     board = state.displayedBoard,
                     modifier = Modifier.fillMaxSize(),
                     isFlipped = state.isFlipped,
+                    rotateTopSidePieces = isFaceToFace,
                     showCoordinates = state.settings.showCoordinates,
                     selectedPos = if (state.isReplayMode) null else state.selectedPos,
                     legalTargets = if (state.isReplayMode) emptySet() else state.legalTargets,
                     lastMove = state.displayedLastMove,
-                    hintMove = if (state.isReplayMode) null else state.hintMove,
+                    hintMove = state.displayedHintMove,
                     inCheckSide = state.displayedInCheckSide,
                     animateMoves = !state.isReplayMode,
                     enableDrag = state.isHumanTurn,
@@ -220,6 +264,9 @@ fun GameScreen(
                 ) {
                     Box(
                         modifier = Modifier
+                            .graphicsLayer {
+                                rotationZ = if (isFaceToFace && state.displayedInCheckSide == topSide) 180f else 0f
+                            }
                             .clip(RoundedCornerShape(14.dp))
                             .background(palette.primaryAccent.copy(alpha = 0.92f))
                             .padding(horizontal = 24.dp, vertical = 10.dp)
@@ -275,13 +322,29 @@ fun GameScreen(
             Spacer(Modifier.height(6.dp))
 
             if (state.isReplayMode) {
+                state.currentReplayAnalysis?.let { analysis ->
+                    MoveReviewBanner(
+                        analysis = analysis,
+                        showArrow = state.showReviewBestMove,
+                        onToggleArrow = { viewModel.toggleShowReviewBestMove() },
+                        onOpenReport = { showReviewSheet = true }
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
                 ReplayControlBar(
                     current = state.replayIndex ?: 0,
                     total = state.moveHistory.size,
+                    isAnalyzing = state.isAnalyzingGame,
                     onFirst = { viewModel.replayTo(0) },
                     onPrev = { viewModel.replayStep(-1) },
                     onNext = { viewModel.replayStep(1) },
                     onLast = { viewModel.replayTo(state.moveHistory.size) },
+                    onAnalyze = {
+                        if (state.reviewReport == null && !state.isAnalyzingGame) {
+                            viewModel.startGameAnalysis()
+                        }
+                        showReviewSheet = true
+                    },
                     onExit = { viewModel.exitReplay() }
                 )
             } else {
@@ -306,7 +369,7 @@ fun GameScreen(
                         ToolbarAction(
                             icon = Icons.Default.Lightbulb,
                             label = if (state.isHintLoading) "计算中" else "提示",
-                            enabled = state.isHumanTurn && !state.isHintLoading,
+                            enabled = state.isHumanTurn && !state.isHintLoading && !state.gameMode.isLan,
                             onClick = { viewModel.requestHint() }
                         )
                         ToolbarAction(
@@ -368,6 +431,20 @@ fun GameScreen(
         )
     }
 
+    if (showReviewSheet) {
+        ReviewAnalysisSheet(
+            report = state.reviewReport,
+            isAnalyzing = state.isAnalyzingGame,
+            progress = state.analysisProgress,
+            currentReplayIndex = state.replayIndex,
+            onSelectPly = { ply ->
+                showReviewSheet = false
+                viewModel.enterReplay(ply)
+            },
+            onDismiss = { showReviewSheet = false }
+        )
+    }
+
     if (showSettings) {
         SettingsDialog(
             settings = state.settings,
@@ -423,6 +500,28 @@ fun GameScreen(
         )
     }
 
+    if (state.showRemoteUndoDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.respondRemoteUndo(false) },
+            containerColor = palette.cardBg,
+            title = { Text("对手请求悔棋", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+            text = { Text("是否同意对方退回上一步？", color = palette.textSecondary) },
+            dismissButton = { TextButton(onClick = { viewModel.respondRemoteUndo(false) }) { Text("拒绝") } },
+            confirmButton = { Button(onClick = { viewModel.respondRemoteUndo(true) }) { Text("同意") } }
+        )
+    }
+
+    if (state.showRemoteRestartDialog) {
+        AlertDialog(
+            onDismissRequest = { viewModel.respondRemoteRestart(false) },
+            containerColor = palette.cardBg,
+            title = { Text("对手请求重开", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+            text = { Text("是否同意重新开始一局？", color = palette.textSecondary) },
+            dismissButton = { TextButton(onClick = { viewModel.respondRemoteRestart(false) }) { Text("拒绝") } },
+            confirmButton = { Button(onClick = { viewModel.respondRemoteRestart(true) }) { Text("同意") } }
+        )
+    }
+
     if (state.status.isFinished && !state.isReplayMode && !gameOverDismissed) {
         val nextPuzzle = state.activeEndgame?.let { EndgamePuzzles.nextAfter(it.id) }
         GameOverDialog(
@@ -436,6 +535,11 @@ fun GameScreen(
             onReplay = {
                 gameOverDismissed = true
                 viewModel.enterReplay(state.moveHistory.size)
+            },
+            onAnalyze = {
+                gameOverDismissed = true
+                viewModel.startGameAnalysis()
+                showReviewSheet = true
             },
             onRestart = { viewModel.restartCurrentGame() },
             onNextEndgame = {
@@ -515,10 +619,14 @@ private fun EvalBar(scoreForRed: Int) {
 }
 
 private fun sideLabel(side: Side, state: GameUiState): String {
-    return if (state.gameMode.isVsAi) {
-        if (side == state.playerSide) "${side.displayName}（玩家）" else "${side.displayName}（电脑）"
-    } else {
-        side.displayName
+    return when {
+        state.gameMode.isVsAi -> {
+            if (side == state.playerSide) "${side.displayName}（玩家）" else "${side.displayName}（电脑）"
+        }
+        state.gameMode.isLan -> {
+            if (side == state.playerSide) "${side.displayName}（我）" else "${side.displayName}（${state.lanPeerName ?: "对手"}）"
+        }
+        else -> side.displayName
     }
 }
 
@@ -657,13 +765,59 @@ private fun ToolbarAction(
 }
 
 @Composable
+private fun MoveReviewBanner(
+    analysis: MoveAnalysis,
+    showArrow: Boolean,
+    onToggleArrow: () -> Unit,
+    onOpenReport: () -> Unit
+) {
+    val palette = LocalBoardPalette.current
+    val badgeColor = qualityColor(analysis.quality)
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpenReport),
+        shape = RoundedCornerShape(10.dp),
+        color = badgeColor.copy(alpha = 0.14f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(badgeColor)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
+                Text(analysis.quality.label, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = analysis.comment,
+                fontSize = 12.sp,
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            if (analysis.evalDrop >= 45 && analysis.bestMove != null) {
+                TextButton(onClick = onToggleArrow) {
+                    Text(if (showArrow) "隐箭" else "荐着", fontSize = 11.sp, color = palette.secondaryAccent)
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReplayControlBar(
     current: Int,
     total: Int,
+    isAnalyzing: Boolean,
     onFirst: () -> Unit,
     onPrev: () -> Unit,
     onNext: () -> Unit,
     onLast: () -> Unit,
+    onAnalyze: () -> Unit,
     onExit: () -> Unit
 ) {
     val palette = LocalBoardPalette.current
@@ -676,7 +830,7 @@ private fun ReplayControlBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 4.dp),
+                .padding(horizontal = 4.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -686,15 +840,22 @@ private fun ReplayControlBar(
             IconButton(onClick = onPrev, enabled = current > 0) {
                 Icon(Icons.Default.ChevronLeft, contentDescription = "上一步")
             }
-            Text("$current / $total", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = palette.textPrimary)
+            Text("$current/$total", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = palette.textPrimary)
             IconButton(onClick = onNext, enabled = current < total) {
                 Icon(Icons.Default.ChevronRight, contentDescription = "下一步")
             }
             IconButton(onClick = onLast, enabled = current < total) {
                 Icon(Icons.AutoMirrored.Filled.LastPage, contentDescription = "末步")
             }
+            IconButton(onClick = onAnalyze) {
+                if (isAnalyzing) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = palette.secondaryAccent)
+                } else {
+                    Icon(Icons.Default.Analytics, contentDescription = "复盘分析", tint = palette.secondaryAccent)
+                }
+            }
             TextButton(onClick = onExit) {
-                Text("退出复盘", fontSize = 12.sp, color = palette.primaryAccent, fontWeight = FontWeight.Bold)
+                Text("退出", fontSize = 12.sp, color = palette.primaryAccent, fontWeight = FontWeight.Bold)
             }
         }
     }

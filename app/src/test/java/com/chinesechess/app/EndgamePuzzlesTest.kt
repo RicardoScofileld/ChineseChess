@@ -11,10 +11,10 @@ import org.junit.Test
 class EndgamePuzzlesTest {
 
     @Test
-    fun all36EndgamePuzzlesAreValidAndSolvable() {
-        assertEquals(36, EndgamePuzzles.all.size)
+    fun all60EndgamePuzzlesAreValidAndSolvable() {
+        assertEquals(60, EndgamePuzzles.all.size)
         val ids = EndgamePuzzles.all.map { it.id }.toSet()
-        assertEquals(36, ids.size)
+        assertEquals(60, ids.size)
 
         val failures = mutableListOf<String>()
         for (puzzle in EndgamePuzzles.all) {

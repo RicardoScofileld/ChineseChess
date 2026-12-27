@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.Card
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.chinesechess.app.data.CustomEndgame
 import com.chinesechess.app.data.EndgameProgress
 import com.chinesechess.app.data.EndgamePuzzle
 import com.chinesechess.app.data.EndgamePuzzles
@@ -56,18 +58,29 @@ import com.chinesechess.app.ui.theme.LocalBoardPalette
 @Composable
 fun EndgameListScreen(
     progressMap: Map<String, EndgameProgress>,
+    customEndgames: List<CustomEndgame>,
     onSelectPuzzle: (EndgamePuzzle) -> Unit,
+    onDeleteCustom: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val palette = LocalBoardPalette.current
     var selectedCategory by remember { mutableStateOf("全部") }
 
-    val filtered = remember(selectedCategory) {
-        if (selectedCategory == "全部") EndgamePuzzles.all
-        else EndgamePuzzles.all.filter { it.category == selectedCategory }
+    val customAsPuzzles = remember(customEndgames) {
+        customEndgames.mapIndexed { idx, ce -> ce.toEndgamePuzzle(EndgamePuzzles.all.size + idx + 1) }
     }
-    val totalStars = progressMap.values.sumOf { it.stars }
+    val allCombined = remember(customAsPuzzles) {
+        EndgamePuzzles.all + customAsPuzzles
+    }
+    val filtered = remember(selectedCategory, allCombined) {
+        if (selectedCategory == "全部") allCombined
+        else allCombined.filter { it.category == selectedCategory }
+    }
+    val totalStars = progressMap.entries.sumOf { (id, p) ->
+        if (EndgamePuzzles.byId(id) != null) p.stars else 0
+    }
     val maxStars = EndgamePuzzles.all.size * 3
+    val clearedBuiltin = progressMap.keys.count { EndgamePuzzles.byId(it) != null }
 
     Scaffold(
         containerColor = palette.appBg,
@@ -77,7 +90,7 @@ fun EndgameListScreen(
                     Column {
                         Text("残局挑战", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                         Text(
-                            "已通关 ${progressMap.size}/${EndgamePuzzles.all.size} · ★ $totalStars/$maxStars",
+                            "已通关 $clearedBuiltin/${EndgamePuzzles.all.size} · ★ $totalStars/$maxStars · 自建 ${customEndgames.size}",
                             fontSize = 11.sp,
                             color = Color(0xFFE7D3BB)
                         )
@@ -111,7 +124,7 @@ fun EndgameListScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 EndgamePuzzles.CATEGORIES.forEach { cat ->
-                    val count = if (cat == "全部") EndgamePuzzles.all.size else EndgamePuzzles.all.count { it.category == cat }
+                    val count = if (cat == "全部") allCombined.size else allCombined.count { it.category == cat }
                     FilterChip(
                         selected = selectedCategory == cat,
                         onClick = { selectedCategory = cat },
@@ -195,6 +208,15 @@ fun EndgameListScreen(
                                         },
                                         fontSize = 11.sp,
                                         color = if (progress != null) palette.secondaryAccent else palette.textSecondary
+                                    )
+                                }
+                            }
+                            if (puzzle.category == "自建残局") {
+                                IconButton(onClick = { onDeleteCustom(puzzle.id) }) {
+                                    Icon(
+                                        Icons.Default.DeleteOutline,
+                                        contentDescription = "删除自建残局",
+                                        tint = palette.primaryAccent
                                     )
                                 }
                             }

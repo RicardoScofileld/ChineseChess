@@ -64,6 +64,7 @@ fun XiangqiBoard(
     board: BoardState,
     modifier: Modifier = Modifier,
     isFlipped: Boolean = false,
+    rotateTopSidePieces: Boolean = false,
     showCoordinates: Boolean = true,
     selectedPos: Pos? = null,
     legalTargets: Set<Pos> = emptySet(),
@@ -342,7 +343,8 @@ fun XiangqiBoard(
             if (showCoordinates) {
                 coordPaint.color = palette.coordText.toArgb()
                 coordPaint.textSize = cellSize * 0.28f
-                val topY = originY * 0.44f - (coordPaint.descent() + coordPaint.ascent()) / 2f
+                val topCenterY = originY * 0.44f
+                val topY = topCenterY - (coordPaint.descent() + coordPaint.ascent()) / 2f
                 val botY = (originY + 9f * cellSize + (boardH - (originY + 9f * cellSize)) * 0.56f) -
                     (coordPaint.descent() + coordPaint.ascent()) / 2f
                 for (dc in 0..8) {
@@ -350,8 +352,16 @@ fun XiangqiBoard(
                     val x = originX + dc * cellSize
                     val topLabel = if (isFlipped) RED_FILES[col] else BLACK_FILES[col]
                     val botLabel = if (isFlipped) BLACK_FILES[col] else RED_FILES[col]
-                    drawContext.canvas.nativeCanvas.drawText(topLabel, x, topY, coordPaint)
-                    drawContext.canvas.nativeCanvas.drawText(botLabel, x, botY, coordPaint)
+                    val nc = drawContext.canvas.nativeCanvas
+                    if (rotateTopSidePieces) {
+                        nc.save()
+                        nc.rotate(180f, x, topCenterY)
+                        nc.drawText(topLabel, x, topY, coordPaint)
+                        nc.restore()
+                    } else {
+                        nc.drawText(topLabel, x, topY, coordPaint)
+                    }
+                    nc.drawText(botLabel, x, botY, coordPaint)
                 }
             }
 
@@ -419,6 +429,7 @@ fun XiangqiBoard(
             }
 
             // Pieces
+            val topSide = if (isFlipped) Side.RED else Side.BLACK
             val animT = animProgress.value
             val animatingMove = if (animateMoves && lastMove != null && animT < 1f && draggingFrom == null) lastMove else null
 
@@ -436,6 +447,7 @@ fun XiangqiBoard(
                     isRed = piece.side == Side.RED,
                     elevated = isSelected,
                     alpha = if (isDraggedSource) 0.3f else 1f,
+                    rotate180 = rotateTopSidePieces && piece.side == topSide,
                     palette = palette,
                     textPaint = pieceTextPaint
                 )
@@ -451,7 +463,17 @@ fun XiangqiBoard(
                         x = fromPt.x + (toPt.x - fromPt.x) * animT,
                         y = fromPt.y + (toPt.y - fromPt.y) * animT
                     )
-                    drawPiece(cur, cellSize * 0.46f, movingPiece.label, movingPiece.side == Side.RED, true, 1f, palette, pieceTextPaint)
+                    drawPiece(
+                        center = cur,
+                        radius = cellSize * 0.46f,
+                        label = movingPiece.label,
+                        isRed = movingPiece.side == Side.RED,
+                        elevated = true,
+                        alpha = 1f,
+                        rotate180 = rotateTopSidePieces && movingPiece.side == topSide,
+                        palette = palette,
+                        textPaint = pieceTextPaint
+                    )
                 }
             }
 
@@ -489,6 +511,7 @@ fun XiangqiBoard(
                         isRed = draggedPiece.side == Side.RED,
                         elevated = true,
                         alpha = 0.96f,
+                        rotate180 = rotateTopSidePieces && draggedPiece.side == topSide,
                         palette = palette,
                         textPaint = pieceTextPaint
                     )
@@ -535,6 +558,7 @@ private fun DrawScope.drawPiece(
     isRed: Boolean,
     elevated: Boolean,
     alpha: Float,
+    rotate180: Boolean,
     palette: BoardThemePalette,
     textPaint: Paint
 ) {
@@ -578,7 +602,15 @@ private fun DrawScope.drawPiece(
     textPaint.color = inkColor.toArgb()
     textPaint.textSize = radius * 1.16f
     val baseline = center.y - (textPaint.descent() + textPaint.ascent()) / 2f
-    drawContext.canvas.nativeCanvas.drawText(label, center.x, baseline, textPaint)
+    val nc = drawContext.canvas.nativeCanvas
+    if (rotate180) {
+        nc.save()
+        nc.rotate(180f, center.x, center.y)
+        nc.drawText(label, center.x, baseline, textPaint)
+        nc.restore()
+    } else {
+        nc.drawText(label, center.x, baseline, textPaint)
+    }
 }
 
 private fun DrawScope.drawArrow(from: Offset, to: Offset, color: Color, cellSize: Float) {

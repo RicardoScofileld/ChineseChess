@@ -2,8 +2,9 @@ package com.chinesechess.app.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import com.chinesechess.app.engine.Difficulty
+import com.chinesechess.app.engine.AiLevel
 import com.chinesechess.app.engine.GameMode
+import com.chinesechess.app.engine.Local2PLayout
 import com.chinesechess.app.engine.Side
 import com.chinesechess.app.engine.TimerMode
 import com.chinesechess.app.ui.theme.BoardTheme
@@ -33,9 +34,29 @@ data class EndgameProgress(
     val bestMoves: Int
 )
 
+data class CustomEndgame(
+    val id: String,
+    val title: String,
+    val fen: String,
+    val note: String,
+    val createdAtMs: Long
+) {
+    fun toEndgamePuzzle(displayIndex: Int): EndgamePuzzle = EndgamePuzzle(
+        id = id,
+        index = displayIndex,
+        title = title,
+        category = "自建残局",
+        difficultyStars = 2,
+        fen = fen,
+        hint = note.ifBlank { "自定义收藏残局" },
+        parMoves = 6,
+        maxSuggestedMoves = null
+    )
+}
+
 data class SavedGame(
     val mode: GameMode,
-    val difficulty: Difficulty,
+    val difficulty: AiLevel,
     val playerSide: Side,
     val initialFen: String,
     val moves: List<String>,
@@ -43,7 +64,8 @@ data class SavedGame(
     val redTimeMs: Long,
     val blackTimeMs: Long,
     val endgameId: String?,
-    val isFlipped: Boolean
+    val isFlipped: Boolean,
+    val local2PLayout: Local2PLayout = Local2PLayout.SAME_DIRECTION
 )
 
 class GameStorage(context: Context) {
@@ -60,6 +82,7 @@ class GameStorage(context: Context) {
         private const val KEY_DEFAULT_TIMER = "default_timer"
         private const val KEY_CLEARED_ENDGAMES = "cleared_endgames"
         private const val KEY_ENDGAME_PROGRESS = "endgame_progress_json"
+        private const val KEY_CUSTOM_ENDGAMES = "custom_endgames_json"
         private const val KEY_SAVED_GAME = "saved_game_json"
         private const val KEY_STATS_PREFIX = "stats_"
     }
@@ -92,8 +115,8 @@ class GameStorage(context: Context) {
             .apply()
     }
 
-    fun loadAllStats(): Map<Difficulty, DifficultyStats> {
-        return Difficulty.entries.associateWith { diff ->
+    fun loadAllStats(): Map<AiLevel, DifficultyStats> {
+        return AiLevel.entries.associateWith { diff ->
             val raw = prefs.getString(KEY_STATS_PREFIX + diff.name, null)
             if (raw.isNullOrBlank()) {
                 DifficultyStats()
@@ -110,7 +133,7 @@ class GameStorage(context: Context) {
         }
     }
 
-    fun recordResult(difficulty: Difficulty, result: String) {
+    fun recordResult(difficulty: AiLevel, result: String) {
         val current = loadAllStats()[difficulty] ?: DifficultyStats()
         val updated = when (result) {
             "win" -> current.copy(wins = current.wins + 1)
@@ -127,7 +150,7 @@ class GameStorage(context: Context) {
 
     fun clearStats() {
         val editor = prefs.edit()
-        for (diff in Difficulty.entries) {
+        for (diff in AiLevel.entries) {
             editor.remove(KEY_STATS_PREFIX + diff.name)
         }
         editor.apply()
@@ -198,6 +221,7 @@ class GameStorage(context: Context) {
             put("blackTimeMs", game.blackTimeMs)
             put("endgameId", game.endgameId ?: "")
             put("isFlipped", game.isFlipped)
+            put("local2PLayout", game.local2PLayout.name)
         }
         prefs.edit().putString(KEY_SAVED_GAME, obj.toString()).apply()
     }
@@ -209,9 +233,11 @@ class GameStorage(context: Context) {
             val movesArr = obj.optJSONArray("moves") ?: JSONArray()
             val moves = List(movesArr.length()) { i -> movesArr.getString(i) }
             val endgameIdRaw = obj.optString("endgameId", "")
+            val layoutName = obj.optString("local2PLayout", Local2PLayout.SAME_DIRECTION.name)
+            val layout = runCatching { Local2PLayout.valueOf(layoutName) }.getOrDefault(Local2PLayout.SAME_DIRECTION)
             SavedGame(
                 mode = GameMode.valueOf(obj.getString("mode")),
-                difficulty = Difficulty.valueOf(obj.getString("difficulty")),
+                difficulty = AiLevel.valueOf(obj.getString("difficulty")),
                 playerSide = Side.valueOf(obj.getString("playerSide")),
                 initialFen = obj.getString("initialFen"),
                 moves = moves,
@@ -219,7 +245,8 @@ class GameStorage(context: Context) {
                 redTimeMs = obj.optLong("redTimeMs", 0L),
                 blackTimeMs = obj.optLong("blackTimeMs", 0L),
                 endgameId = endgameIdRaw.ifBlank { null },
-                isFlipped = obj.optBoolean("isFlipped", false)
+                isFlipped = obj.optBoolean("isFlipped", false),
+                local2PLayout = layout
             )
         }.getOrNull()
     }
@@ -229,4 +256,54 @@ class GameStorage(context: Context) {
     }
 
     fun hasSavedGame(): Boolean = !prefs.getString(KEY_SAVED_GAME, null).isNullOrBlank()
+
+    fun loadCustomEndgames(): List<CustomEndgame> {
+        val raw = prefs.getString(KEY_CUSTOM_ENDGAMES, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            List(arr.length()) { i ->
+                val obj = arr.getJSONObject(i)
+                CustomEndgame(
+                    id = obj.getString("id"),
+                    title = obj.getString("title"),
+                    fen = obj.getString("fen"),
+                    note = obj.optString("note", ""),
+                    createdAtMs = obj.optLong("ts", 0L)
+                )
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveCustomEndgame(title: String, fen: String, note: String): CustomEndgame {
+        val list = loadCustomEndgames().toMutableList()
+        val entry = CustomEndgame(
+            id = "custom_${System.currentTimeMillis()}",
+            title = title.trim().ifBlank { "未命名残局" },
+            fen = fen.trim(),
+            note = note.trim(),
+            createdAtMs = System.currentTimeMillis()
+        )
+        list.add(0, entry)
+        persistCustomEndgames(list)
+        return entry
+    }
+
+    fun deleteCustomEndgame(id: String) {
+        val updated = loadCustomEndgames().filterNot { it.id == id }
+        persistCustomEndgames(updated)
+    }
+
+    private fun persistCustomEndgames(list: List<CustomEndgame>) {
+        val arr = JSONArray()
+        for (item in list) {
+            arr.put(JSONObject().apply {
+                put("id", item.id)
+                put("title", item.title)
+                put("fen", item.fen)
+                put("note", item.note)
+                put("ts", item.createdAtMs)
+            })
+        }
+        prefs.edit().putString(KEY_CUSTOM_ENDGAMES, arr.toString()).apply()
+    }
 }

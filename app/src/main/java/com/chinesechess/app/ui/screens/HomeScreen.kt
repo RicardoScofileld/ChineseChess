@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartToy
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -53,9 +54,11 @@ import com.chinesechess.app.data.DifficultyStats
 import com.chinesechess.app.data.EndgameProgress
 import com.chinesechess.app.data.EndgamePuzzles
 import com.chinesechess.app.data.GameSettings
-import com.chinesechess.app.engine.Difficulty
+import com.chinesechess.app.engine.AiLevel
+import com.chinesechess.app.engine.Local2PLayout
 import com.chinesechess.app.engine.Side
 import com.chinesechess.app.engine.TimerMode
+import com.chinesechess.app.ui.components.ImportTranscriptDialog
 import com.chinesechess.app.ui.components.NewAiGameDialog
 import com.chinesechess.app.ui.components.NewLocal2PDialog
 import com.chinesechess.app.ui.components.SettingsDialog
@@ -67,18 +70,21 @@ fun HomeScreen(
     hasSavedGame: Boolean,
     endgameProgress: Map<String, EndgameProgress>,
     settings: GameSettings,
-    stats: Map<Difficulty, DifficultyStats>,
+    stats: Map<AiLevel, DifficultyStats>,
     onResumeSaved: () -> Unit,
-    onStartAi: (Side, Difficulty, TimerMode) -> Unit,
-    onStart2P: (TimerMode) -> Unit,
+    onStartAi: (Side, AiLevel, TimerMode) -> Unit,
+    onStart2P: (TimerMode, Local2PLayout) -> Unit,
     onOpenEndgames: () -> Unit,
     onOpenSetup: () -> Unit,
+    onOpenLan: () -> Unit,
+    onImportTranscript: (String) -> Result<Unit>,
     onUpdateSettings: (GameSettings) -> Unit,
     onClearStats: () -> Unit
 ) {
     val palette = LocalBoardPalette.current
     var showAiDialog by remember { mutableStateOf(false) }
     var show2PDialog by remember { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
     var showStats by remember { mutableStateOf(false) }
 
@@ -128,7 +134,7 @@ fun HomeScreen(
             letterSpacing = 6.sp
         )
         Text(
-            text = "楚河汉界 · 运筹帷幄 · v2.0",
+            text = "楚河汉界 · 运筹帷幄 · v4.0",
             fontSize = 13.sp,
             color = palette.textSecondary,
             letterSpacing = 2.sp
@@ -170,7 +176,7 @@ fun HomeScreen(
 
         ModeCard(
             title = "人机对战",
-            subtitle = "执红执黑可选 · 三档离线 AI 难度",
+            subtitle = "四档离线 AI（含开局库）· 复盘胜率分析",
             icon = Icons.Default.SmartToy,
             accentColor = palette.primaryAccent,
             onClick = { showAiDialog = true }
@@ -179,7 +185,7 @@ fun HomeScreen(
 
         ModeCard(
             title = "双人同屏",
-            subtitle = "好友面对面对弈 · 支持翻转棋盘",
+            subtitle = "同向 / 对向面对面布局 · 支持翻转棋盘",
             icon = Icons.Default.Group,
             accentColor = palette.secondaryAccent,
             onClick = { show2PDialog = true }
@@ -187,8 +193,17 @@ fun HomeScreen(
         Spacer(Modifier.height(12.dp))
 
         ModeCard(
+            title = "局域网联机",
+            subtitle = "同一 Wi-Fi 免服务器双机面对面对战",
+            icon = Icons.Default.Wifi,
+            accentColor = palette.secondaryAccent,
+            onClick = onOpenLan
+        )
+        Spacer(Modifier.height(12.dp))
+
+        ModeCard(
             title = "残局挑战",
-            subtitle = "精选 36 关经典杀法与实用残局",
+            subtitle = "精选 60 关古谱杀法 · 支持自建残局收藏",
             icon = Icons.Default.Extension,
             accentColor = palette.goldAccent,
             badgeText = "$clearedCount/${EndgamePuzzles.all.size} · ★$totalStars",
@@ -208,25 +223,32 @@ fun HomeScreen(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            OutlinedButton(
+                onClick = { showImportDialog = true },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Text("导入棋谱", fontSize = 12.sp)
+            }
             OutlinedButton(
                 onClick = { showStats = true },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("战绩统计")
+                Icon(Icons.Default.BarChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("战绩", fontSize = 12.sp)
             }
             OutlinedButton(
                 onClick = { showSettings = true },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp)
             ) {
-                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("设置/皮肤")
+                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text("设置", fontSize = 12.sp)
             }
         }
 
@@ -248,10 +270,17 @@ fun HomeScreen(
         NewLocal2PDialog(
             defaultTimer = settings.defaultTimerMode,
             onDismiss = { show2PDialog = false },
-            onStart = { timer ->
+            onStart = { timer, layout ->
                 show2PDialog = false
-                onStart2P(timer)
+                onStart2P(timer, layout)
             }
+        )
+    }
+
+    if (showImportDialog) {
+        ImportTranscriptDialog(
+            onImport = onImportTranscript,
+            onDismiss = { showImportDialog = false }
         )
     }
 

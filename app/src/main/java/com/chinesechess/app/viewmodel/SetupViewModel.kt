@@ -2,7 +2,7 @@ package com.chinesechess.app.viewmodel
 
 import androidx.lifecycle.ViewModel
 import com.chinesechess.app.engine.BoardState
-import com.chinesechess.app.engine.Difficulty
+import com.chinesechess.app.engine.AiLevel
 import com.chinesechess.app.engine.Piece
 import com.chinesechess.app.engine.PieceType
 import com.chinesechess.app.engine.Pos
@@ -25,7 +25,7 @@ data class SetupUiState(
     val sideToMove: Side = Side.RED,
     val launchAsAi: Boolean = true,
     val playerSide: Side = Side.RED,
-    val difficulty: Difficulty = Difficulty.INTERMEDIATE,
+    val difficulty: AiLevel = AiLevel.INTERMEDIATE,
     val isFlipped: Boolean = false,
     val remainingCounts: Map<Piece, Int> = emptyMap(),
     val isValid: Boolean = true,
@@ -73,7 +73,7 @@ class SetupViewModel : ViewModel() {
         _uiState.update { it.copy(launchAsAi = asAi) }
     }
 
-    fun setDifficulty(difficulty: Difficulty) {
+    fun setDifficulty(difficulty: AiLevel) {
         _uiState.update { it.copy(difficulty = difficulty) }
     }
 

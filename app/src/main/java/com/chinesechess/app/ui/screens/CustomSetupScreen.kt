@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.OpenWith
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -31,6 +32,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -45,7 +47,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,7 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.chinesechess.app.engine.BoardState
-import com.chinesechess.app.engine.Difficulty
+import com.chinesechess.app.engine.AiLevel
 import com.chinesechess.app.engine.Piece
 import com.chinesechess.app.engine.Side
 import com.chinesechess.app.ui.components.FenImportExportDialog
@@ -71,12 +75,15 @@ fun CustomSetupScreen(
     state: SetupUiState,
     viewModel: SetupViewModel,
     showCoordinates: Boolean,
-    onStartGame: (BoardState, Boolean, Side, Difficulty) -> Unit,
+    onStartGame: (BoardState, Boolean, Side, AiLevel) -> Unit,
+    onSaveCustomEndgame: (title: String, fen: String, note: String) -> Unit,
     onBack: () -> Unit
 ) {
     val palette = LocalBoardPalette.current
     val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var showFenDialog by remember { mutableStateOf(false) }
+    var showSaveDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(state.toastMessage) {
         val msg = state.toastMessage
@@ -104,6 +111,12 @@ fun CustomSetupScreen(
                     }
                 },
                 actions = {
+                    TextButton(
+                        enabled = state.isValid,
+                        onClick = { showSaveDialog = true }
+                    ) {
+                        Text("收藏", color = if (state.isValid) Color(0xFFFFE6A8) else Color.Gray, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    }
                     TextButton(onClick = { showFenDialog = true }) {
                         Text("FEN", color = Color(0xFFFFE6A8), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
@@ -267,12 +280,12 @@ fun CustomSetupScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         if (state.launchAsAi) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Difficulty.entries.forEach { diff ->
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                AiLevel.entries.forEach { diff ->
                                     FilterChip(
                                         selected = state.difficulty == diff,
                                         onClick = { viewModel.setDifficulty(diff) },
-                                        label = { Text(diff.label, fontSize = 11.sp) }
+                                        label = { Text(diff.label, fontSize = 10.sp) }
                                     )
                                 }
                             }
@@ -305,6 +318,46 @@ fun CustomSetupScreen(
             currentFen = state.board.toFen(),
             onImport = { fen -> viewModel.importFen(fen) },
             onDismiss = { showFenDialog = false }
+        )
+    }
+
+    if (showSaveDialog) {
+        var title by remember { mutableStateOf("") }
+        var note by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showSaveDialog = false },
+            containerColor = palette.cardBg,
+            title = { Text("收藏到自建残局", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = title,
+                        onValueChange = { title = it },
+                        label = { Text("残局名称") },
+                        placeholder = { Text("例如：巧胜双士") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = note,
+                        onValueChange = { note = it },
+                        label = { Text("提示/备注（可选）") },
+                        modifier = Modifier.fillMaxWidth(),
+                        maxLines = 2
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { showSaveDialog = false }) { Text("取消") } },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onSaveCustomEndgame(title, state.board.toFen(), note)
+                        showSaveDialog = false
+                        scope.launch { snackbarHostState.showSnackbar("已保存到「残局挑战 · 自建残局」") }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent)
+                ) { Text("保存") }
+            }
         )
     }
 }

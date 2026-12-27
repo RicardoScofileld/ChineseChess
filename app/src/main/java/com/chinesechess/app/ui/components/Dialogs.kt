@@ -58,8 +58,9 @@ import androidx.compose.ui.unit.sp
 import com.chinesechess.app.data.DifficultyStats
 import com.chinesechess.app.data.GameSettings
 import com.chinesechess.app.engine.ChineseNotation
-import com.chinesechess.app.engine.Difficulty
+import com.chinesechess.app.engine.AiLevel
 import com.chinesechess.app.engine.GameStatus
+import com.chinesechess.app.engine.Local2PLayout
 import com.chinesechess.app.engine.MoveRecord
 import com.chinesechess.app.engine.Side
 import com.chinesechess.app.engine.TimerMode
@@ -71,11 +72,11 @@ import com.chinesechess.app.ui.theme.paletteFor
 fun NewAiGameDialog(
     defaultTimer: TimerMode,
     onDismiss: () -> Unit,
-    onStart: (Side, Difficulty, TimerMode) -> Unit
+    onStart: (Side, AiLevel, TimerMode) -> Unit
 ) {
     val palette = LocalBoardPalette.current
     var selectedSide by remember { mutableStateOf(Side.RED) }
-    var selectedDiff by remember { mutableStateOf(Difficulty.INTERMEDIATE) }
+    var selectedDiff by remember { mutableStateOf(AiLevel.INTERMEDIATE) }
     var selectedTimer by remember { mutableStateOf(defaultTimer) }
 
     AlertDialog(
@@ -103,14 +104,19 @@ fun NewAiGameDialog(
                 }
 
                 Text("AI 难度", fontSize = 13.sp, color = palette.textSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Difficulty.entries.forEach { diff ->
-                        FilterChip(
-                            selected = selectedDiff == diff,
-                            onClick = { selectedDiff = diff },
-                            label = { Text(diff.label) }
-                        )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    AiLevel.entries.chunked(2).forEach { row ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            row.forEach { diff ->
+                                FilterChip(
+                                    selected = selectedDiff == diff,
+                                    onClick = { selectedDiff = diff },
+                                    label = { Text(diff.label) }
+                                )
+                            }
+                        }
                     }
+                    Text(selectedDiff.desc, fontSize = 11.sp, color = palette.textSecondary)
                 }
 
                 Text("对局计时", fontSize = 13.sp, color = palette.textSecondary)
@@ -145,10 +151,11 @@ fun NewAiGameDialog(
 fun NewLocal2PDialog(
     defaultTimer: TimerMode,
     onDismiss: () -> Unit,
-    onStart: (TimerMode) -> Unit
+    onStart: (TimerMode, Local2PLayout) -> Unit
 ) {
     val palette = LocalBoardPalette.current
     var selectedTimer by remember { mutableStateOf(defaultTimer) }
+    var selectedLayout by remember { mutableStateOf(Local2PLayout.SAME_DIRECTION) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -156,7 +163,21 @@ fun NewLocal2PDialog(
         title = { Text("双人同屏设置", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("两位玩家轮流在同一台设备上落子，可在对局右上角随时翻转棋盘。", fontSize = 13.sp, color = palette.textSecondary)
+                Text("对局布局", fontSize = 13.sp, color = palette.textSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Local2PLayout.entries.forEach { layout ->
+                        FilterChip(
+                            selected = selectedLayout == layout,
+                            onClick = { selectedLayout = layout },
+                            label = { Text(layout.label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = palette.secondaryAccent.copy(alpha = 0.16f),
+                                selectedLabelColor = palette.secondaryAccent
+                            )
+                        )
+                    }
+                }
+                Text(selectedLayout.desc, fontSize = 12.sp, color = palette.textSecondary)
                 Text("对局计时", fontSize = 13.sp, color = palette.textSecondary)
                 TimerMode.entries.chunked(2).forEach { row ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -174,7 +195,7 @@ fun NewLocal2PDialog(
         dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
         confirmButton = {
             Button(
-                onClick = { onStart(selectedTimer) },
+                onClick = { onStart(selectedTimer, selectedLayout) },
                 colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent)
             ) {
                 Text("开始对局")
@@ -286,7 +307,7 @@ private fun SettingSwitchRow(
 
 @Composable
 fun StatsDialog(
-    stats: Map<Difficulty, DifficultyStats>,
+    stats: Map<AiLevel, DifficultyStats>,
     clearedEndgames: Int,
     totalEndgames: Int,
     totalStars: Int,
@@ -300,7 +321,7 @@ fun StatsDialog(
         title = { Text("战绩统计", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Difficulty.entries.forEach { diff ->
+                AiLevel.entries.forEach { diff ->
                     val st = stats[diff] ?: DifficultyStats()
                     val rate = if (st.total > 0) "${(st.wins * 100 / st.total)}%" else "-"
                     Row(
@@ -454,6 +475,7 @@ fun GameOverDialog(
     starsEarned: Int,
     parMoves: Int,
     onReplay: () -> Unit,
+    onAnalyze: () -> Unit,
     onRestart: () -> Unit,
     onNextEndgame: () -> Unit,
     onHome: () -> Unit
@@ -531,13 +553,78 @@ fun GameOverDialog(
                         modifier = Modifier.weight(1f)
                     ) { Text("复盘查看") }
                     OutlinedButton(
-                        onClick = onHome,
+                        onClick = onAnalyze,
+                        enabled = moveCount > 0,
                         modifier = Modifier.weight(1f)
-                    ) { Text("返回主页") }
+                    ) { Text("AI 分析") }
                 }
+                TextButton(onClick = onHome) { Text("返回主页") }
             }
         },
         confirmButton = {}
+    )
+}
+
+@Composable
+fun ImportTranscriptDialog(
+    onImport: (String) -> Result<Unit>,
+    onDismiss: () -> Unit
+) {
+    val palette = LocalBoardPalette.current
+    val clipboard = LocalClipboardManager.current
+    var input by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = palette.cardBg,
+        title = { Text("导入完整棋谱", fontWeight = FontWeight.Bold, color = palette.textPrimary) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "支持粘贴本应用导出的棋谱文本、中文纵线记谱（如：1. 炮二平五 馬8进7）或坐标步法（如：h7e7 h0g2）。",
+                    fontSize = 12.sp,
+                    color = palette.textSecondary
+                )
+                OutlinedTextField(
+                    value = input,
+                    onValueChange = {
+                        input = it
+                        errorMsg = null
+                    },
+                    placeholder = { Text("粘贴棋谱内容…", fontSize = 12.sp) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 220.dp)
+                )
+                OutlinedButton(
+                    onClick = {
+                        val clip = clipboard.getText()?.text
+                        if (!clip.isNullOrBlank()) {
+                            input = clip
+                            errorMsg = null
+                        } else {
+                            errorMsg = "剪贴板为空"
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) { Text("从剪贴板粘贴", fontSize = 12.sp) }
+                if (errorMsg != null) {
+                    Text(errorMsg!!, fontSize = 12.sp, color = palette.primaryAccent)
+                }
+            }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("取消") } },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val res = onImport(input)
+                    res.onSuccess { onDismiss() }
+                        .onFailure { e -> errorMsg = e.message ?: "导入失败" }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = palette.secondaryAccent)
+            ) { Text("载入复盘") }
+        }
     )
 }
 
