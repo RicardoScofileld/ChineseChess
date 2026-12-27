@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer shadow/rim -->
+    <path
+        android:fillColor="#3A1D0D"
+        android:pathData="M54,24A32,32 0 1,1 53.99,24Z" />
+    <!-- Wooden piece face -->
+    <path
+        android:fillColor="#F5DEB3"
+        android:pathData="M54,22A31,31 0 1,1 53.99,22Z" />
+    <!-- Outer ring -->
+    <path
+        android:strokeColor="#B71C1C"
+        android:strokeWidth="2.5"
+        android:pathData="M54,28A25,25 0 1,1 53.99,28Z" />
+    <!-- Inner subtle stylized "帅" strokes -->
+    <path
+        android:strokeColor="#B71C1C"
+        android:strokeWidth="3.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M43,40L43,62 M38,48L48,48 M54,42L68,42 L68,58 M54,42L54,58 M61,35L61,70" />
+</vector>
